@@ -1,0 +1,6 @@
+# Secrets: level tokens, riddles, answers. Only the encrypted js/content.enc.js is published.
+content/
+qr-sheet.html
+.DS_Store
+dev-phone.html
+.claude/
