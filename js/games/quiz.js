@@ -46,9 +46,16 @@ export default function mount(root, api) {
 
   async function run() {
     const set = pick();
+    // Decrypt this attempt's humming clips before the first question, so Play works instantly.
+    root.innerHTML = '<div class="status">LOADING DAD’S GREATEST HITS…</div>';
+    const urls = new Map();
+    await Promise.all(set.filter((q) => q.type === 'hum').map((q) =>
+      api.media(q.audio, 'audio/mp4').then((u) => urls.set(q, u)).catch(() => {})));
+    set.urls = urls;
+    if (!alive) return;
     const results = [];
     for (let i = 0; i < set.length && alive; i++) {
-      const ok = await ask(set[i], i, results);
+      const ok = await ask(set[i], i, results, set.urls);
       if (!alive) return;
       results.push(ok);
       const wrong = results.filter((r) => !r).length;
@@ -62,7 +69,7 @@ export default function mount(root, api) {
       `<i class="${k < results.length ? (results[k] ? 'ok' : 'no') : k === i ? 'now' : ''}"></i>`).join('');
   }
 
-  function ask(q, i, results) {
+  function ask(q, i, results, urls) {
     return new Promise((resolve) => {
       const opts = shuffle(q.a.map((text, k) => ({ text, right: k === 0 })));
       const limit = q.type === 'hum' ? humSeconds : seconds;
@@ -91,7 +98,7 @@ export default function mount(root, api) {
       const playBtn = root.querySelector('[data-play]');
       if (playBtn) {
         audio?.pause();
-        audio = new Audio(q.audio);
+        audio = new Audio(urls.get(q) || '');
         audio.preload = 'auto';
         const startTimer = () => { if (!started) { started = true; t0 = performance.now(); } };
         audio.addEventListener('ended', () => { playBtn.classList.remove('playing'); startTimer(); });

@@ -1,5 +1,5 @@
 import CONTENT from './content.enc.js';
-import { unseal, levelId, pinHash } from './crypto.js';
+import { unseal, levelId, pinHash, unsealBytes, mediaKey } from './crypto.js';
 import { state, save, log, hintCost, money, resetAll, verifyCode, hintsUsed } from './state.js';
 import { unlockAudio, sfx } from './audio.js';
 import { confetti, coinBurst, countUp, typewrite, transition, wait, shake } from './fx.js';
@@ -23,6 +23,27 @@ const LAST = CONTENT.count - 1;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 let current = null; // { n, L }
+
+// Dad's videos and hums are sealed with this level's token: fetch, decrypt, hand back a blob URL.
+const mediaCache = new Map();
+function loadMedia(path, type) {
+  if (!mediaCache.has(path)) {
+    mediaCache.set(path, fetch(path)
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then((buf) => URL.createObjectURL(new Blob([unsealBytes(new Uint8Array(buf), mediaKey(token, path))], { type }))));
+  }
+  return mediaCache.get(path);
+}
+
+// A video card that shows a loading state while the clip decrypts.
+const videoHtml = (path) => path ? `<div class="video-box" data-video="${esc(path)}"><span class="video-loading">LOADING MESSAGE FROM DAD…</span></div>` : '';
+function mountVideos(scope) {
+  for (const box of scope.querySelectorAll('[data-video]')) {
+    loadMedia(box.dataset.video, 'video/mp4').then((url) => {
+      box.innerHTML = `<video class="video" src="${url}" playsinline controls preload="auto"></video>`;
+    }).catch(() => box.remove());
+  }
+}
 let cleanupGame = null;
 
 // ---------- HUD ----------
@@ -117,7 +138,7 @@ async function intro(L) {
   const s = await show(`
     <span class="tag">LEVEL ${L.n} · ${esc(L.tag)}</span>
     <h1 class="title glitch" data-text="${esc(L.title)}">${esc(L.title)}</h1>
-    ${L.video ? `<video class="video" src="${esc(L.video)}" playsinline controls preload="metadata"></video>` : ''}
+    ${videoHtml(L.video)}
     <div class="card neon briefing">
       <h3>MISSION BRIEFING</h3>
       ${L.briefing.map((p, i) => `<p style="animation-delay:${0.3 + i * 0.35}s">${esc(p)}</p>`).join('')}
@@ -125,6 +146,7 @@ async function intro(L) {
     ${L.rules?.length ? `<div class="card"><h3>RULES</h3><ul>${L.rules.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
     <div class="spacer"></div>
     <button class="btn primary big pulse" type="button" data-go>${L.n === 0 ? 'Press Start' : 'Start level'}</button>`);
+  mountVideos(s);
   $('[data-go]', s).addEventListener('click', () => {
     unlockAudio();
     sfx.start();
@@ -171,6 +193,7 @@ async function play(L) {
     level: L,
     config: L.gameConfig || {},
     hintActive: !!state.hints[key],
+    media: loadMedia,
     fragments: Object.keys(state.fragments).sort((a, b) => a - b).map((k) => state.fragments[k]),
     setOnHint: (fn) => { onHint = fn; },
     win: () => win(L),
@@ -286,12 +309,12 @@ async function riddle(L, { revisit = false } = {}) {
 
 async function finale(L) {
   renderHud();
-  await show(`
+  const s = await show(`
     <div class="screen center">
       <span class="tag">GAME COMPLETE</span>
       <h1 class="title glitch" data-text="HAPPY 18TH">HAPPY 18TH</h1>
       <p class="sub">CHARLIE</p>
-      ${L.finaleVideo ? `<video class="video" src="${esc(L.finaleVideo)}" playsinline controls preload="metadata"></video>` : ''}
+      ${videoHtml(L.finaleVideo)}
       <div class="card neon">
         <h3>TOTAL WINNINGS</h3>
         <div class="award" style="animation-delay:0s">${money(state.balance)}</div>
@@ -299,6 +322,7 @@ async function finale(L) {
       </div>
       <p class="sub">Screenshot this and show it to Dad to collect.</p>
     </div>`);
+  mountVideos(s);
   confetti(220);
 }
 

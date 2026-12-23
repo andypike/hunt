@@ -1,15 +1,70 @@
 // Usage: node tools/build.mjs
 // Reads content/content.mjs (secret), writes js/content.enc.js (publishable) and qr-sheet.html (local only).
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, mkdirSync, statSync, readdirSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { seal, levelId, pinHash } from '../js/crypto.js';
+import { seal, levelId, pinHash, fnv, sealBytes, mediaKey } from '../js/crypto.js';
 import { config, levels } from '../content/content.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const total = levels.reduce((s, l) => s + l.award, 0);
 if (total !== 20000) console.warn(`⚠️  Awards add up to £${(total / 100).toFixed(2)}, not £200.00`);
+
+// ---------- Media: Photo Booth .mov -> web formats (cached) -> sealed .bin ----------
+// Sources: content/media/<name>.mov. Content refers to them by <name> (e.g. video: '03', audio: 'hum-2').
+const SRC = join(root, 'content/media');
+const CACHE = join(SRC, 'out');
+const PUB = join(root, 'media');
+mkdirSync(CACHE, { recursive: true });
+mkdirSync(PUB, { recursive: true });
+const published = new Set();
+
+function transcode(name, kind) {
+  const src = join(SRC, `${name}.mov`);
+  if (!existsSync(src)) return null;
+  const out = join(CACHE, `${name}.${kind === 'video' ? 'mp4' : 'm4a'}`);
+  if (!existsSync(out) || statSync(out).mtimeMs < statSync(src).mtimeMs) {
+    console.log(`  converting ${name}.mov …`);
+    const args = kind === 'video'
+      ? ['-i', src, '-vf', 'scale=960:-2', '-c:v', 'libx264', '-preset', 'slow', '-crf', '26', '-pix_fmt', 'yuv420p',
+         '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-c:a', 'aac', '-b:a', '96k', '-ac', '1', '-ar', '44100', '-movflags', '+faststart']
+      : ['-i', src, '-vn', '-af',
+         // Trim silence at both ends (reverse trick for the end), then even out loudness.
+         'silenceremove=start_periods=1:start_threshold=-40dB:start_silence=0.15,areverse,silenceremove=start_periods=1:start_threshold=-40dB:start_silence=0.3,areverse,loudnorm=I=-16:TP=-1.5:LRA=11',
+         '-c:a', 'aac', '-b:a', '96k', '-ac', '1', '-ar', '44100'];
+    execFileSync('ffmpeg', ['-v', 'error', '-y', ...args, out]);
+  }
+  return out;
+}
+
+// Returns the public path of the sealed file, or null if there's no recording yet.
+function sealMedia(name, kind, token) {
+  if (!name) return null;
+  const file = transcode(name, kind);
+  if (!file) return null;
+  const pub = `media/${fnv(`${token}:${name}:file`)}${fnv(`${name}:${token}`)}.bin`;
+  writeFileSync(join(root, pub), sealBytes(readFileSync(file), mediaKey(token, pub)));
+  published.add(pub);
+  return pub;
+}
+
+for (const l of levels) {
+  l.video = sealMedia(l.video, 'video', l.token);
+  if ('finaleVideo' in l) l.finaleVideo = sealMedia(l.finaleVideo, 'video', l.token);
+  const qs = l.gameConfig?.questions;
+  if (qs) {
+    for (const q of qs) if (q.type === 'hum') q.audio = sealMedia(q.audio, 'audio', l.token);
+    const missing = qs.filter((q) => q.type === 'hum' && !q.audio).length;
+    // A hum question without a recording is left out of the quiz.
+    l.gameConfig.questions = qs.filter((q) => q.type !== 'hum' || q.audio);
+    l.gameConfig.hums = Math.min(l.gameConfig.hums, l.gameConfig.questions.filter((q) => q.type === 'hum').length);
+    if (missing) console.log(`  level ${l.n}: ${missing} hum clip(s) not recorded yet, left out of the quiz`);
+  }
+}
+// Remove sealed files that are no longer referenced.
+for (const f of readdirSync(PUB)) if (f.endsWith('.bin') && !published.has(`media/${f}`)) rmSync(join(PUB, f));
 
 const ids = {};
 // Award/letter table for the parent "unlock up to level N" override.
@@ -68,5 +123,6 @@ ${cards}
 `,
 );
 
+console.log(`✓ media/: ${published.size} sealed file(s)`);
 console.log(`✓ js/content.enc.js (${levels.length} levels, £${(total / 100).toFixed(2)} total)`);
 console.log('✓ qr-sheet.html (local only — git-ignored)');

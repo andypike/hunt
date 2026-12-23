@@ -67,3 +67,13 @@ export function unseal(b64, token) {
 
 export const levelId = (token) => fnv('id:' + token);
 export const pinHash = (pin) => fnv('pin:' + pin + ':lvl18');
+
+// Binary media (videos, audio) sealed with a per-file key derived from the level token.
+export function sealBytes(bytes, key) {
+  const out = new Uint8Array(bytes.length);
+  const ks = keystream(key, bytes.length);
+  for (let i = 0; i < bytes.length; i++) out[i] = bytes[i] ^ ks[i];
+  return out;
+}
+export const unsealBytes = sealBytes; // XOR stream: the same operation both ways
+export const mediaKey = (token, file) => `${token}|media|${file}`;
