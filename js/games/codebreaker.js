@@ -22,12 +22,11 @@ function score(guess, code) {
 
 export default function mount(root, api) {
   const { length = 4, guesses = 8 } = api.config;
-  let code, rows, cur, given, strip, busy = false;
+  let code, rows, cur, given, busy = false;
 
   root.innerHTML = `
     <div class="status" data-status></div>
     <div class="cb-board" data-board></div>
-    <div class="cb-strip" data-strip aria-label="Digit notes: tap to cross out"></div>
     <div class="cb-keys" data-keys>
       ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((d) => `<button type="button" data-d="${d}">${d}</button>`).join('')}
       <button type="button" class="wide" data-del>⌫ DEL</button>
@@ -35,14 +34,12 @@ export default function mount(root, api) {
     </div>`;
   const status = root.querySelector('[data-status]');
   const board = root.querySelector('[data-board]');
-  const stripEl = root.querySelector('[data-strip]');
   const keys = root.querySelector('[data-keys]');
 
   function reset() {
     code = newCode(length);
     rows = [];
     cur = [];
-    strip = Array(10).fill('');
     given = api.hintActive ? Math.floor(Math.random() * length) : -1;
     if (given >= 0) cur[given] = code[given];
     status.className = 'status';
@@ -80,7 +77,6 @@ export default function mount(root, api) {
       lines.push(`<div class="cb-row ${isCur ? 'current' : ''} ${done ? 'done' : ''}">${cells}${sc}</div>`);
     }
     board.innerHTML = lines.join('');
-    stripEl.innerHTML = [...'0123456789'].map((d) => `<button type="button" class="${strip[d]}" data-s="${d}">${d}</button>`).join('');
     for (const b of keys.querySelectorAll('[data-d]')) b.disabled = cur.includes(b.dataset.d) || filled() >= length;
   }
 
@@ -133,15 +129,6 @@ export default function mount(root, api) {
     } else if ('go' in b.dataset) {
       return check();
     }
-    render();
-  });
-
-  // Notes strip: tap cycles normal -> crossed out -> definitely in.
-  stripEl.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-s]');
-    if (!b) return;
-    const d = b.dataset.s;
-    strip[d] = strip[d] === '' ? 'out' : strip[d] === 'out' ? 'in' : '';
     render();
   });
 
